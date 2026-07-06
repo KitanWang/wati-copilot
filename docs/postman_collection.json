@@ -1,0 +1,133 @@
+{
+  "info": {
+    "_postman_id": "b4c16ec4-12ce-4a5e-9b0d-3d243c05e1ac",
+    "name": "Wati Automation Builder Copilot API",
+    "description": "OpenAPI-aligned collection. Run Login, then Generate; test scripts save token and automationId collection variables.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1", "type": "string" },
+    { "key": "hostUrl", "value": "http://localhost:4000", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "automationId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "auth": { "type": "noauth" },
+      "request": { "method": "GET", "url": "{{hostUrl}}/health/live", "description": "Process liveness without database access." },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('healthy', () => pm.expect(pm.response.code).to.eql(200));"] } }]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register",
+          "auth": { "type": "noauth" },
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Ada Lovelace\",\n  \"email\": \"ada{{$timestamp}}@example.com\",\n  \"password\": \"Strong123\"\n}" },
+            "url": "{{baseUrl}}/auth/register"
+          }
+        },
+        {
+          "name": "Login",
+          "auth": { "type": "noauth" },
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"demo@wati.io\",\n  \"password\": \"Demo1234!\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('login succeeds', () => pm.response.to.have.status(200));", "const body = pm.response.json();", "pm.collectionVariables.set('token', body.data.token);"] } }]
+        },
+        {
+          "name": "Current user",
+          "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" }
+        }
+      ]
+    },
+    {
+      "name": "Automations",
+      "item": [
+        {
+          "name": "Generate",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"intent\": \"When a new contact messages us, ask if they are a buyer or seller, route buyers to sales and send sellers our help article.\"\n}" },
+            "url": "{{baseUrl}}/automations/generate",
+            "description": "Generates, validates, explains, and persists a draft."
+          },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('draft generated', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.collectionVariables.set('automationId', body.data.id);", "pm.test('flow is valid', () => pm.expect(body.data.validation.valid).to.eql(true));"] } }]
+        },
+        {
+          "name": "List",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/automations?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["automations"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] } }
+        },
+        {
+          "name": "Get by ID",
+          "request": { "method": "GET", "url": "{{baseUrl}}/automations/{{automationId}}" }
+        },
+        {
+          "name": "Rename (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"High-intent lead routing\"\n}" },
+            "url": "{{baseUrl}}/automations/{{automationId}}"
+          }
+        },
+        {
+          "name": "Replace flow (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"flow\": {\n    \"schemaVersion\": \"1.0\",\n    \"nodes\": [\n      { \"id\": \"11111111-1111-4111-8111-111111111111\", \"type\": \"TRIGGER\", \"label\": \"New inbound message\", \"position\": { \"x\": 100, \"y\": 100 }, \"config\": { \"event\": \"INBOUND_MESSAGE\" } },\n      { \"id\": \"22222222-2222-4222-8222-222222222222\", \"type\": \"SEND_MESSAGE\", \"label\": \"Welcome\", \"position\": { \"x\": 400, \"y\": 100 }, \"config\": { \"message\": \"Welcome!\" } },\n      { \"id\": \"33333333-3333-4333-8333-333333333333\", \"type\": \"END\", \"label\": \"Done\", \"position\": { \"x\": 700, \"y\": 100 }, \"config\": {} }\n    ],\n    \"edges\": [\n      { \"id\": \"44444444-4444-4444-8444-444444444444\", \"source\": \"11111111-1111-4111-8111-111111111111\", \"target\": \"22222222-2222-4222-8222-222222222222\" },\n      { \"id\": \"55555555-5555-4555-8555-555555555555\", \"source\": \"22222222-2222-4222-8222-222222222222\", \"target\": \"33333333-3333-4333-8333-333333333333\" }\n    ],\n    \"metadata\": { \"generatedBy\": \"local-copilot\", \"generatedAt\": \"2026-07-06T00:00:00.000Z\", \"originalIntent\": \"When a contact messages us, send a welcome message.\" }\n  }\n}" },
+            "url": "{{baseUrl}}/automations/{{automationId}}/flow"
+          }
+        },
+        {
+          "name": "Validate",
+          "request": { "method": "POST", "url": "{{baseUrl}}/automations/{{automationId}}/validate" }
+        },
+        {
+          "name": "Explanation",
+          "request": { "method": "GET", "url": "{{baseUrl}}/automations/{{automationId}}/explanation" }
+        },
+        {
+          "name": "Publish",
+          "request": { "method": "POST", "url": "{{baseUrl}}/automations/{{automationId}}/publish" }
+        },
+        {
+          "name": "Delete",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/automations/{{automationId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Simulations",
+      "item": [
+        {
+          "name": "Run buyer path",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"initialMessage\": \"Hi, I want to buy a home\",\n  \"answers\": { \"lead_type\": \"buyer\" },\n  \"mockApiResponses\": {}\n}" },
+            "url": "{{baseUrl}}/automations/{{automationId}}/simulations"
+          },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('simulation recorded', () => pm.response.to.have.status(201));", "pm.test('completed', () => pm.expect(pm.response.json().data.status).to.eql('COMPLETED'));"] } }]
+        },
+        {
+          "name": "List history",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/automations/{{automationId}}/simulations?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["automations", "{{automationId}}", "simulations"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] } }
+        }
+      ]
+    }
+  ]
+}

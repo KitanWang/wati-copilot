@@ -1,0 +1,683 @@
+openapi: 3.0.3
+info:
+  title: Wati Automation Builder Copilot API
+  version: 1.0.0
+  description: |
+    REST API for generating, reviewing, publishing, and safely simulating Wati-style chatbot automations.
+
+    **Versioning:** the major version is carried in the URL (`/api/v1`). Additive fields and endpoints are
+    backwards-compatible. Breaking changes ship under a new major path and run in parallel during migration.
+
+    **Rate limits:** authenticated traffic is limited to 120 requests per 60 seconds per client by default;
+    authentication endpoints are limited to 20 requests per 15 minutes. Deployments can override both values.
+    Standard `RateLimit`, `RateLimit-Policy`, and `Retry-After` headers communicate remaining capacity.
+
+    **Ownership:** every automation and simulation query is scoped to the authenticated user. A resource owned by
+    another user returns 404 rather than revealing its existence.
+  contact:
+    name: Wati Copilot Engineering
+  license:
+    name: Proprietary demonstration
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+  - url: https://api.example.com/api/v1
+    description: Production placeholder
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Automations
+  - name: Simulations
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      description: Returns process health without accessing the database. This route is mounted outside `/api/v1` as `/health/live`; the server URL should be ignored for this operation.
+      security: []
+      servers:
+        - url: http://localhost:4000
+          description: Local host root
+      operationId: getLiveness
+      responses:
+        '200':
+          description: API process is accepting requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a user
+      description: Normalizes the email, checks uniqueness, hashes the password with bcrypt, creates the user, and returns a short-lived JWT.
+      security: []
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              name: Ada Lovelace
+              email: ada@example.com
+              password: Strong123
+      responses:
+        '201':
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Email is already registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+              example:
+                error: { code: EMAIL_IN_USE, message: An account with this email already exists., requestId: 550e8400-e29b-41d4-a716-446655440000 }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in
+      description: Verifies email and password without revealing which credential failed, then issues a JWT containing user ID, role, issuer, and audience claims.
+      security: []
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example: { email: demo@wati.io, password: Demo1234! }
+      responses:
+        '200':
+          description: Credentials accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current user
+      description: Resolves the current user from the JWT subject. Useful for session restoration and detecting deleted accounts.
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /automations/generate:
+    post:
+      tags: [Automations]
+      summary: Generate an automation from natural language
+      description: |
+        Parses a plain-English intent into a concrete node graph using Wati vocabulary. The local copilot infers a
+        trigger and actions, creates branches for buyer/seller routing, then immediately runs validation and produces
+        a numbered plain-English explanation. The draft and all derived artifacts are persisted atomically.
+      operationId: generateAutomation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateRequest'
+            example:
+              intent: When a new contact messages us, ask if they are a buyer or seller, route buyers to sales and send sellers our help article.
+      responses:
+        '201':
+          description: Generated draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /automations:
+    get:
+      tags: [Automations]
+      summary: List owned automations
+      description: Returns a newest-first, owner-scoped page. Search matches automation name or original intent case-insensitively.
+      operationId: listAutomations
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 120 }
+          description: Optional name/intent search.
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AutomationStatus' }
+      responses:
+        '200':
+          description: Paginated automations.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Automation' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /automations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    get:
+      tags: [Automations]
+      summary: Get an automation
+      description: Returns the complete owned automation, including its graph, latest explanation, and validation report.
+      operationId: getAutomation
+      responses:
+        '200':
+          description: Automation found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Automations]
+      summary: Update automation metadata or graph
+      description: Applies a partial update. Replacing the graph automatically regenerates validation and explanation, increments the version, and returns the automation to DRAFT.
+      operationId: updateAutomation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAutomationRequest' }
+            examples:
+              rename: { value: { name: High intent lead routing } }
+      responses:
+        '200':
+          description: Updated automation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Automations]
+      summary: Delete an automation
+      description: Permanently deletes the owned automation and cascades to its simulation history. This operation is idempotent only while the resource exists.
+      operationId: deleteAutomation
+      responses:
+        '204': { description: Deleted successfully; no response body. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /automations/{id}/flow:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    put:
+      tags: [Automations]
+      summary: Replace the complete graph
+      description: Replaces the graph as a full resource, validates it, refreshes the explanation, increments the version, and returns the automation to DRAFT.
+      operationId: replaceAutomationFlow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flow]
+              additionalProperties: false
+              properties:
+                flow: { $ref: '#/components/schemas/AutomationFlow' }
+      responses:
+        '200':
+          description: Graph replaced.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /automations/{id}/validate:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    post:
+      tags: [Automations]
+      summary: Re-run flow review
+      description: Checks graph integrity, reachability, dead ends, branch completeness, insecure URLs, API fallback risk, and invalid question/wait configuration. Persists the latest report.
+      operationId: validateAutomation
+      responses:
+        '200':
+          description: Validation completed even when the graph is invalid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/ValidationResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /automations/{id}/explanation:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    get:
+      tags: [Automations]
+      summary: Get plain-English explanation
+      description: Returns the numbered explanation derived from the current graph version.
+      operationId: getAutomationExplanation
+      responses:
+        '200':
+          description: Explanation text.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [explanation]
+                    properties:
+                      explanation: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /automations/{id}/publish:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    post:
+      tags: [Automations]
+      summary: Publish a valid automation
+      description: Revalidates immediately before changing status. Any ERROR blocks publication with 422; warnings remain visible but are non-blocking in this prototype.
+      operationId: publishAutomation
+      responses:
+        '200':
+          description: Status changed to PUBLISHED.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Graph contains blocking validation errors.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              example:
+                error:
+                  code: FLOW_INVALID
+                  message: Fix validation errors before publishing.
+                  details: { valid: false, errors: 1, warnings: 0, issues: [], checkedAt: '2026-07-06T10:00:00.000Z' }
+                  requestId: 550e8400-e29b-41d4-a716-446655440000
+  /automations/{id}/simulations:
+    parameters:
+      - $ref: '#/components/parameters/AutomationId'
+    post:
+      tags: [Simulations]
+      summary: Run a safe mock conversation
+      description: Traverses at most 50 nodes, captures question answers as variables, evaluates condition handles, mocks API calls, skips real waits, and records a timestamped transcript. No external side effect is performed.
+      operationId: runSimulation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SimulationRequest' }
+            example:
+              initialMessage: Hi, I want to buy a home
+              answers: { lead_type: buyer }
+              mockApiResponses: {}
+      responses:
+        '201':
+          description: Simulation completed or failed safely; inspect `status` and `error`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Simulation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [Simulations]
+      summary: List simulation history
+      description: Returns newest-first simulation runs for the owned automation.
+      operationId: listSimulations
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Paginated simulation history.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginationEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Simulation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'JWT returned by register/login. Send as `Authorization: Bearer <token>`.'
+  parameters:
+    AutomationId:
+      name: id
+      in: path
+      required: true
+      description: Automation UUID.
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  responses:
+    ValidationError:
+      description: Request shape or value failed validation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request validation failed.
+              details: [{ path: [intent], message: Too small, expected string to have >=15 characters }]
+              requestId: 550e8400-e29b-41d4-a716-446655440000
+    Unauthorized:
+      description: Missing, expired, or invalid Bearer token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+          example:
+            error: { code: AUTH_REQUIRED, message: A Bearer token is required., requestId: 550e8400-e29b-41d4-a716-446655440000 }
+    NotFound:
+      description: Resource does not exist or is not owned by the caller.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+          example:
+            error: { code: NOT_FOUND, message: Automation was not found, requestId: 550e8400-e29b-41d4-a716-446655440000 }
+    RateLimited:
+      description: Client exceeded the configured limit.
+      headers:
+        Retry-After:
+          description: Seconds until another request should be attempted.
+          schema: { type: integer }
+        RateLimit:
+          description: Standard combined limit, remaining, and reset values.
+          schema: { type: string }
+        RateLimit-Policy:
+          description: Active quota policy.
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    Health:
+      type: object
+      required: [status, service, timestamp]
+      properties:
+        status: { type: string, enum: [ok] }
+        service: { type: string, example: wati-copilot-api }
+        timestamp: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [name, email, password]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 8, maxLength: 128, pattern: '^(?=.*[A-Za-z])(?=.*\d).+$' }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 1, maxLength: 128 }
+    GenerateRequest:
+      type: object
+      additionalProperties: false
+      required: [intent]
+      properties:
+        intent: { type: string, minLength: 15, maxLength: 4000 }
+    UpdateAutomationRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        intent: { type: string, minLength: 15, maxLength: 4000 }
+        flow: { $ref: '#/components/schemas/AutomationFlow' }
+    User:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [USER, ADMIN] }
+    AuthPayload:
+      type: object
+      required: [user, token]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        token: { type: string, description: Signed JWT; expires after the configured duration. }
+    AuthEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/AuthPayload' }
+    AutomationStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, ARCHIVED]
+    NodeType:
+      type: string
+      enum: [TRIGGER, SEND_MESSAGE, ASK_QUESTION, CONDITION, API_CALL, ASSIGN_TEAM, WAIT, END]
+    Position:
+      type: object
+      additionalProperties: false
+      required: [x, y]
+      properties:
+        x: { type: number }
+        y: { type: number }
+    FlowNode:
+      type: object
+      additionalProperties: false
+      required: [id, type, label, position, config]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/NodeType' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        position: { $ref: '#/components/schemas/Position' }
+        config:
+          type: object
+          additionalProperties: true
+          description: Node-specific configuration. Questions use `message`, `variable`, and `options`; conditions use `variable` and `rules`; API calls use `method`, `url`, and `timeoutMs`.
+    FlowEdge:
+      type: object
+      additionalProperties: false
+      required: [id, source, target]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, format: uuid }
+        target: { type: string, format: uuid }
+        sourceHandle: { type: string, maxLength: 80, description: Condition branch handle matched to a rule handle. }
+        label: { type: string, maxLength: 80 }
+    AutomationFlow:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, nodes, edges, metadata]
+      properties:
+        schemaVersion: { type: string, enum: ['1.0'] }
+        nodes:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/FlowNode' }
+        edges:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/FlowEdge' }
+        metadata:
+          type: object
+          additionalProperties: false
+          required: [generatedBy, generatedAt, originalIntent]
+          properties:
+            generatedBy: { type: string, enum: [local-copilot] }
+            generatedAt: { type: string, format: date-time }
+            originalIntent: { type: string, maxLength: 4000 }
+    ValidationIssue:
+      type: object
+      required: [code, severity, message, suggestion]
+      properties:
+        code: { type: string, example: API_FAILURE_PATH }
+        severity: { type: string, enum: [ERROR, WARNING, INFO] }
+        message: { type: string }
+        suggestion: { type: string }
+        nodeId: { type: string }
+    ValidationResult:
+      type: object
+      required: [valid, errors, warnings, issues, checkedAt]
+      properties:
+        valid: { type: boolean }
+        errors: { type: integer, minimum: 0 }
+        warnings: { type: integer, minimum: 0 }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/ValidationIssue' }
+        checkedAt: { type: string, format: date-time }
+    Automation:
+      type: object
+      required: [id, ownerId, name, intent, status, version, flow, explanation, validation, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        intent: { type: string, maxLength: 4000 }
+        status: { $ref: '#/components/schemas/AutomationStatus' }
+        version: { type: integer, minimum: 1 }
+        flow: { $ref: '#/components/schemas/AutomationFlow' }
+        explanation: { type: string }
+        validation: { $ref: '#/components/schemas/ValidationResult' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AutomationEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/Automation' }
+    SimulationRequest:
+      type: object
+      additionalProperties: false
+      required: [initialMessage]
+      properties:
+        initialMessage: { type: string, minLength: 1, maxLength: 1000 }
+        answers:
+          type: object
+          additionalProperties: { type: string, maxLength: 1000 }
+          default: {}
+        mockApiResponses:
+          type: object
+          additionalProperties:
+            type: object
+            required: [status, body]
+            properties:
+              status: { type: integer, minimum: 100, maximum: 599 }
+              body: {}
+    TranscriptEntry:
+      type: object
+      required: [step, nodeId, nodeType, actor, message, timestamp]
+      properties:
+        step: { type: integer, minimum: 1 }
+        nodeId: { type: string }
+        nodeType: { $ref: '#/components/schemas/NodeType' }
+        actor: { type: string, enum: [SYSTEM, CONTACT, AGENT] }
+        message: { type: string }
+        timestamp: { type: string, format: date-time }
+    Simulation:
+      type: object
+      required: [id, automationId, userId, status, input, transcript, visitedNodes, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        automationId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        status: { type: string, enum: [COMPLETED, FAILED] }
+        input: { $ref: '#/components/schemas/SimulationRequest' }
+        transcript:
+          type: array
+          items: { $ref: '#/components/schemas/TranscriptEntry' }
+        visitedNodes:
+          type: array
+          items: { type: string }
+        error: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    Pagination:
+      type: object
+      required: [page, pageSize, total, totalPages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    PaginationEnvelope:
+      type: object
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: {} }
+        pagination: { $ref: '#/components/schemas/Pagination' }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details: {}
+            requestId: { type: string, description: Correlates the response with structured server logs. }

@@ -1,0 +1,9 @@
+* { box-sizing: border-box; }
+html, body, #root { min-height: 100%; margin: 0; }
+body { background: #f5f7f6; }
+a { color: inherit; text-decoration: none; }
+.react-flow__node { font-family: inherit; }
+.react-flow__attribution { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

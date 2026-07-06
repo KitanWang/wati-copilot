@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Build and test output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs and runtime files
+*.log
+logs/
+tmp/
+*.pid
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local databases and Docker volumes
+*.db
+*.db-journal
+.docker-data/
+postgres-data/
+
+# Prisma generated artifacts
+apps/api/prisma/migrations/**/migration_lock.toml.bak

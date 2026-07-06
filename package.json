@@ -1,0 +1,21 @@
+{
+  "name": "wati-automation-builder-copilot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-assisted Wati-style chatbot automation builder",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @wati-copilot/api --filter @wati-copilot/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "test:coverage": "pnpm -r test:coverage",
+    "db:generate": "pnpm --filter @wati-copilot/api prisma:generate",
+    "db:migrate": "pnpm --filter @wati-copilot/api prisma:migrate",
+    "db:seed": "pnpm --filter @wati-copilot/api prisma:seed"
+  }
+}

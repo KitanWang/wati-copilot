@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AutomationStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SimulationStatus {
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  name         String       @db.VarChar(100)
+  email        String       @unique @db.VarChar(254)
+  passwordHash String
+  role         UserRole     @default(USER)
+  automations  Automation[]
+  simulations  Simulation[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+model Automation {
+  id           String           @id @default(uuid()) @db.Uuid
+  ownerId      String           @db.Uuid
+  owner        User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name         String           @db.VarChar(120)
+  intent       String           @db.VarChar(4000)
+  status       AutomationStatus @default(DRAFT)
+  version      Int              @default(1)
+  flow         Json
+  explanation  String           @db.Text
+  validation   Json
+  simulations  Simulation[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([ownerId, updatedAt(sort: Desc)])
+}
+
+model Simulation {
+  id           String           @id @default(uuid()) @db.Uuid
+  automationId String           @db.Uuid
+  automation   Automation       @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  userId       String           @db.Uuid
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status       SimulationStatus
+  input        Json
+  transcript   Json
+  visitedNodes Json
+  error        String?          @db.Text
+  createdAt    DateTime         @default(now())
+
+  @@index([automationId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+}
